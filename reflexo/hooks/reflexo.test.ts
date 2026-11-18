@@ -28,6 +28,9 @@ describe('looksLikeRule', () => {
     expect(looksLikeRule('não entendi, explica de novo')).toBe(false)
     expect(looksLikeRule('não funcionou')).toBe(false)
     expect(looksLikeRule('nao consegui rodar')).toBe(false)
+    // regressão 2026-11-18: 'consigo' (presente) virava regra no CLAUDE.md do projeto
+    expect(looksLikeRule('nao consigo fazer o passo 2 pois nao tenho a senha')).toBe(false)
+    expect(looksLikeRule('não conseguimos subir o container')).toBe(false)
   })
 
   // Regressão: "não esta carrengando" virou regra no CLAUDE.md global (2026-11).
