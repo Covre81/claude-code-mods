@@ -42,106 +42,103 @@ describe('parseSuggestions', () => {
 })
 
 const ONE_SUGGESTION = '{"suggestions":[{"label":"segue","text":"continua"}]}'
-const OK = (stdout: string) => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
+const KEY = 'chave-local-123'
+/** What the Ollama answers: the model's text sits in `response`. */
+const OLLAMA = (response: string, status = 200) => ({ status, ok: status < 400, headers: {}, text: JSON.stringify({ response }) })
 
-/** A quiet session whose only model is agy; records each argv and stdin. */
-function world(on: On, agy: () => unknown, messages = [{ role: 'user', text: 'oi', toolUses: [] }]) {
-  const runs: { argv: string[]; stdin: string }[] = []
+type Call = { url: string; method?: string; auth?: string; body: { model?: string; prompt?: string; stream?: boolean; format?: string } }
+
+/** A quiet session whose only model is the local Ollama; records each request. No process may run. */
+function world(on: On, answer: () => unknown, messages = [{ role: 'user', text: 'oi', toolUses: [] }], key: string | null = KEY) {
+  const calls: Call[] = []
+  mock.clock(on) // the 60 s timeout sleeps on the mocked clock and never fires here
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1_000, window: 1_000_000, percent: 0 }, rateLimits: [], cost: null } }) as never)
   on('command.list', () => ({ value: [] }) as never)
   on('session.messages', () => ({ value: messages }) as never)
-  on('http.fetch', () => {
-    throw new Error('next-prompts must not call the network directly')
+  on('process.run', () => {
+    throw new Error('next-prompts must not run a process (agy is gone)')
   })
-  on('process.run', (_$, e) => {
-    const { argv, init } = e as { argv: string[]; init?: { stdin?: string } }
-    runs.push({ argv, stdin: String(init?.stdin ?? '') })
-    return { value: agy() } as never
+  on('fs.read', (_$, e) => {
+    if (key === null) throw new Error('ENOENT')
+    expect((e as { path: string }).path).toBe('/home/u/.config/next-prompts/ollama-key')
+    return { value: `${key}\n` } as never
+  })
+  on('http.fetch', (_$, e) => {
+    const { url, init } = e as { url: string; init?: { method?: string; headers?: Record<string, string>; body?: string } }
+    calls.push({ url, method: init?.method, auth: init?.headers?.authorization, body: JSON.parse(init?.body ?? '{}') })
+    return { value: answer() } as never
   })
   on('turn.complete', () => ({ text: '' }))
   on('ui.render', ($, e) => {
     const { Box } = $.ui.resolve(e)
     return h(Box, {}) as never
   })
-  return runs
+  return calls
 }
 
 async function band($: Parameters<Parameters<typeof test>[1]>[0], surface: 'terminal' | 'desktop' = 'terminal') {
   return $.ui.mount({ plugin: 'next-prompts', surface, component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false } as never })
 }
 
-test('asks Gemini 3.8 Flash High through agy on stdin, plan mode, never Ollama', async ($, on) => {
-  mock.env(on, { HOME: '/home/u' })
-  const runs = world(on, () => OK(ONE_SUGGESTION))
-
+const turn = async ($: Parameters<Parameters<typeof test>[1]>[0]) => {
   await $.turn.complete({ reason: 'answer', answer: 'feito', durationMs: 1, isAborted: false, turnId: 't1' })
   await new Promise(r => setTimeout(r, 50))
+}
 
-  expect(runs.map(r => r.argv.join(' '))).toEqual(['/home/u/.local/bin/agy --mode plan --model gemini-3.8-flash-high --print-timeout 60s'])
-  expect(runs[0]!.stdin).toContain('USER: oi')
+// Regressão (2026-11-26): o transcript ia para a Google pelo agy; agora só para o Ollama do ZimaOS, nunca agy.
+test('asks the local Ollama (ZimaOS, via the loopback proxy) with the Bearer from the key file, never agy', async ($, on) => {
+  mock.env(on, { HOME: '/home/u' })
+  const calls = world(on, () => OLLAMA(ONE_SUGGESTION))
+  await turn($)
+
+  expect(calls.map(c => `${c.method} ${c.url}`)).toEqual(['POST http://127.0.0.1:11435/api/generate'])
+  expect(calls[0]!.auth).toBe(`Bearer ${KEY}`)
+  expect(calls[0]!.body).toMatchObject({ model: 'qwen3-coder:30b', stream: false, format: 'json' })
+  expect(calls[0]!.body.prompt).toContain('USER: oi')
   expect((await (await band($)).findAll({ type: 'Button' })).length).toBe(1)
 })
 
-// Regressão: o transcript sai da máquina (Google, via agy); segredos não vão junto.
-test('secrets in the transcript are redacted before agy sees them', async ($, on) => {
+test('secrets in the transcript are redacted before the model sees them', async ($, on) => {
   mock.env(on, { HOME: '/home/u' })
-  const runs = world(on, () => OK(ONE_SUGGESTION), [
-    { role: 'user', text: 'usa OPENAI_API_KEY=sk-proj-abcdefghijklmnop e Authorization: Bearer abc.def.ghi123', toolUses: [] },
+  const calls = world(on, () => OLLAMA(ONE_SUGGESTION), [
+    { role: 'user', text: 'usa OPENAI_API_KEY=•••• e Authorization: Bearer abc.def.ghi123', toolUses: [] },
   ])
+  await turn($)
 
-  await $.turn.complete({ reason: 'answer', answer: 'feito', durationMs: 1, isAborted: false, turnId: 't1' })
-  await new Promise(r => setTimeout(r, 50))
-
-  expect(runs[0]!.stdin).not.toContain('sk-proj-abcdefghijklmnop')
-  expect(runs[0]!.stdin).not.toContain('abc.def.ghi123')
-  expect(runs[0]!.stdin).toContain('OPENAI_API_KEY=')
+  expect(calls[0]!.body.prompt).not.toContain('••••')
+  expect(calls[0]!.body.prompt).not.toContain('abc.def.ghi123')
+  expect(calls[0]!.body.prompt).toContain('OPENAI_API_KEY=')
 })
 
-// Regressão: com HOME definido (Git Bash no Windows) o agy virava ~/.local/bin/agy, que lá não existe.
-test('on Windows the agy install under LOCALAPPDATA wins over HOME', async ($, on) => {
-  mock.env(on, { HOME: 'C:/Users/u', LOCALAPPDATA: 'C:/Users/u/AppData/Local/' })
-  const runs = world(on, () => OK(ONE_SUGGESTION))
-
-  await $.turn.complete({ reason: 'answer', answer: 'feito', durationMs: 1, isAborted: false, turnId: 't1' })
-  await new Promise(r => setTimeout(r, 50))
-
-  expect(runs[0]!.argv[0]).toBe('C:/Users/u/AppData/Local/agy/bin/agy.exe')
-})
-
-// Regressão: a cópia da lista de segredos perdeu a regra de flags (--token x ia para o agy).
-test('secret flags in the transcript are redacted before agy sees them', async ($, on) => {
+// Regressão: a cópia da lista de segredos perdeu a regra de flags (--token x ia para o modelo).
+test('secret flags in the transcript are redacted before the model sees them', async ($, on) => {
   mock.env(on, { HOME: '/home/u' })
-  const runs = world(on, () => OK(ONE_SUGGESTION), [
+  const calls = world(on, () => OLLAMA(ONE_SUGGESTION), [
     { role: 'user', text: 'roda gh auth login --token sekret123abc e cli --secret hunter2xyz', toolUses: [] },
   ])
+  await turn($)
 
-  await $.turn.complete({ reason: 'answer', answer: 'feito', durationMs: 1, isAborted: false, turnId: 't1' })
-  await new Promise(r => setTimeout(r, 50))
-
-  expect(runs[0]!.stdin).not.toContain('sekret123abc')
-  expect(runs[0]!.stdin).not.toContain('hunter2xyz')
+  expect(calls[0]!.body.prompt).not.toContain('sekret123abc')
+  expect(calls[0]!.body.prompt).not.toContain('hunter2xyz')
 })
 
-test('agy failing or answering empty leaves a note, not suggestions', async ($, on) => {
+test('an HTTP error or an empty answer leaves a note, not suggestions', async ($, on) => {
   mock.env(on, { HOME: '/home/u' })
-  world(on, () => ({ exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }))
-
-  await $.turn.complete({ reason: 'answer', answer: 'feito', durationMs: 1, isAborted: false, turnId: 't1' })
-  await new Promise(r => setTimeout(r, 50))
+  world(on, () => OLLAMA('', 401))
+  await turn($)
 
   const ui = await band($)
   expect((await ui.findAll({ type: 'Button' })).length).toBe(0)
-  expect((await ui.findAll({ type: 'Text', text: /agy gemini-3.8-flash-high: exit 0, empty/ })).length).toBe(1)
+  expect((await ui.findAll({ type: 'Text', text: /ollama qwen3-coder:30b: HTTP 401/ })).length).toBe(1)
 })
 
-test('AGY_BIN overrides where agy lives', async ($, on) => {
-  mock.env(on, { HOME: '/home/u', AGY_BIN: '/opt/agy' })
-  const runs = world(on, () => OK(ONE_SUGGESTION))
+test('without the key file it asks nothing and says why', async ($, on) => {
+  mock.env(on, { HOME: '/home/u' })
+  const calls = world(on, () => OLLAMA(ONE_SUGGESTION), undefined, null)
+  await turn($)
 
-  await $.turn.complete({ reason: 'answer', answer: 'feito', durationMs: 1, isAborted: false, turnId: 't1' })
-  await new Promise(r => setTimeout(r, 50))
-
-  expect(runs[0]!.argv[0]).toBe('/opt/agy')
+  expect(calls).toEqual([])
+  expect((await (await band($)).findAll({ type: 'Text', text: /sem chave em ~\/\.config\/next-prompts\/ollama-key/ })).length).toBe(1)
 })
 
 for (const surface of ['terminal', 'desktop'] as const) {
@@ -149,12 +146,14 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const filled: string[] = []
     let asked = ''
     mock.env(on, { HOME: '/home/u' })
+    on('fs.read', () => ({ value: KEY }) as never)
+    mock.clock(on)
     on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 250_000, window: 1_000_000, percent: 25 }, rateLimits: [], cost: null } }) as never)
     on('command.list', () => ({ value: [{ name: 'compact', description: '', source: 'builtin' }] }) as never)
     on('session.messages', () => ({ value: [{ role: 'user', text: 'testa o router', toolUses: [] }] }) as never)
-    on('process.run', (_$, e) => {
-      asked = String((e as { init?: { stdin?: string } }).init?.stdin ?? '')
-      return { value: OK('```json\n{"suggestions":[{"label":"testar","text":"roda o smoke test do router"},{"label":"fake","text":"/nope"}]}\n```') } as never
+    on('http.fetch', (_$, e) => {
+      asked = String(JSON.parse((e as { init?: { body?: string } }).init?.body ?? '{}').prompt ?? '')
+      return { value: OLLAMA('```json\n{"suggestions":[{"label":"testar","text":"roda o smoke test do router"},{"label":"fake","text":"/nope"}]}\n```') } as never
     })
     on('prompt.fill', (_$, e) => {
       const { text, mode } = e as { text: string; mode: string }
