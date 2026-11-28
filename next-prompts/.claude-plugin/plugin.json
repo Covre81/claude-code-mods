@@ -1,7 +1,7 @@
 {
   "name": "next-prompts",
   "version": "0.2.0",
-  "description": "Band above the prompt with 3 next-step suggestions from the local Ollama on the ZimaOS server (qwen3-coder:30b over Tailscale); press one to draft it. The last ~4k chars of the conversation, with secrets redacted, go only to our own server.",
+  "description": "Band above the prompt with 3 next-step suggestions from the local model on the ZimaOS server (Inkling 2 Mini on llama-server, over Tailscale); press one to draft it. The last ~4k chars of the conversation, with secrets redacted, go only to our own server.",
   "author": {
     "name": "Bruno Covre"
   },
@@ -10,14 +10,14 @@
     "ollamaUrl": {
       "type": "string",
       "title": "Ollama URL",
-      "description": "Base URL of the Ollama server (POST /api/generate). Default: the Vaio loopback proxy to the ZimaOS (ollama-proxy.socket).",
+      "description": "Base URL of the model server (POST /v1/chat/completions, OpenAI API). Default: the Vaio loopback proxy to the ZimaOS (ollama-proxy.socket).",
       "default": "http://127.0.0.1:11435"
     },
     "ollamaModel": {
       "type": "string",
       "title": "Ollama model",
       "description": "Model loaded on the server.",
-      "default": "qwen3-coder:30b"
+      "default": "inkling-2-mini"
     },
     "ollamaKeyFile": {
       "type": "string",

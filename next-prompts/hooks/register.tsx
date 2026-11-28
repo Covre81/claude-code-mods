@@ -64,10 +64,11 @@ const SECRETS: [RegExp, string][] = [
 ]
 export const redact = (s: string) => SECRETS.reduce((t, [re, to]) => t.replace(re, to), s)
 
-/** Defaults: the ZimaOS Ollama (P40, behind caddy's Bearer) through the Vaio's loopback proxy 127.0.0.1:11435 -> 100.70.211.18:11434
- *  (ollama-proxy.socket, also forwarded into the ai-jail); the key lives in a 0600 file, never in config. */
+/** Defaults: the ZimaOS llama-server (P40, behind caddy's Bearer on :11434, OpenAI API) through the Vaio's loopback proxy
+ *  127.0.0.1:11435 -> 100.70.211.18:11434 (ollama-proxy.socket, also forwarded into the ai-jail); the key lives in a 0600 file,
+ *  never in config. The "ollama" names stay so existing userConfig keys keep working. */
 const OLLAMA_URL = 'http://127.0.0.1:11435'
-const OLLAMA_MODEL = 'qwen3-coder:30b'
+const OLLAMA_MODEL = 'inkling-2-mini'
 const OLLAMA_KEY_FILE = '~/.config/next-prompts/ollama-key'
 /** $.http.fetch has no timeout of its own; on a cold P40 a ~4k-char prompt prefills in a few seconds. */
 const OLLAMA_MS = 60_000
@@ -87,15 +88,19 @@ async function ollamaChat($: EngineInterface, o: Ollama, prompt: string): Promis
     throw new Error(`sem chave em ${o.keyFile}`)
   })).trim()
   if (!key) throw new Error(`chave vazia em ${o.keyFile}`)
-  const req = $.http.fetch(`${o.url.replace(/\/+$/, '')}/api/generate`, {
+  const req = $.http.fetch(`${o.url.replace(/\/+$/, '')}/v1/chat/completions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ model: o.model, prompt, stream: false, format: 'json', options: { temperature: 0.4, num_predict: 512 } }),
+    // shortcut: max_tokens also pays for Inkling's reasoning; 1024 is unmeasured, tune it from the first real answers.
+    body: JSON.stringify({
+      model: o.model, messages: [{ role: 'user', content: prompt }], stream: false,
+      response_format: { type: 'json_object' }, temperature: 0.4, max_tokens: 1024,
+    }),
   })
   const res = await Promise.race([req, $.clock.sleep(OLLAMA_MS).then(() => null)])
   if (!res) throw new Error(`sem resposta em ${OLLAMA_MS / 1000}s`)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const answer = (JSON.parse(res.text) as { response?: unknown }).response
+  const answer = (JSON.parse(res.text) as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message?.content
   if (typeof answer !== 'string' || !answer.trim()) throw new Error('resposta vazia')
   return answer
 }

@@ -43,10 +43,16 @@ describe('parseSuggestions', () => {
 
 const ONE_SUGGESTION = '{"suggestions":[{"label":"segue","text":"continua"}]}'
 const KEY = 'chave-local-123'
-/** What the Ollama answers: the model's text sits in `response`. */
-const OLLAMA = (response: string, status = 200) => ({ status, ok: status < 400, headers: {}, text: JSON.stringify({ response }) })
+/** What llama-server answers on /v1/chat/completions: the model's text sits in `choices[0].message.content`. */
+const OLLAMA = (content: string | null, status = 200, reasoning?: string) => ({
+  status, ok: status < 400, headers: {},
+  text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content, reasoning_content: reasoning } }] }),
+})
 
-type Call = { url: string; method?: string; auth?: string; body: { model?: string; prompt?: string; stream?: boolean; format?: string } }
+type Call = {
+  url: string; method?: string; auth?: string
+  body: { model?: string; stream?: boolean; response_format?: { type: string }; messages?: { role: string; content: string }[] }
+}
 
 /** A quiet session whose only model is the local Ollama; records each request. No process may run. */
 function world(on: On, answer: () => unknown, messages = [{ role: 'user', text: 'oi', toolUses: [] }], key: string | null = KEY) {
@@ -91,10 +97,10 @@ test('asks the local Ollama (ZimaOS, via the loopback proxy) with the Bearer fro
   const calls = world(on, () => OLLAMA(ONE_SUGGESTION))
   await turn($)
 
-  expect(calls.map(c => `${c.method} ${c.url}`)).toEqual(['POST http://127.0.0.1:11435/api/generate'])
+  expect(calls.map(c => `${c.method} ${c.url}`)).toEqual(['POST http://127.0.0.1:11435/v1/chat/completions'])
   expect(calls[0]!.auth).toBe(`Bearer ${KEY}`)
-  expect(calls[0]!.body).toMatchObject({ model: 'qwen3-coder:30b', stream: false, format: 'json' })
-  expect(calls[0]!.body.prompt).toContain('USER: oi')
+  expect(calls[0]!.body).toMatchObject({ model: 'inkling-2-mini', stream: false, response_format: { type: 'json_object' } })
+  expect(calls[0]!.body.messages?.[0]?.content).toContain('USER: oi')
   expect((await (await band($)).findAll({ type: 'Button' })).length).toBe(1)
 })
 
@@ -105,9 +111,9 @@ test('secrets in the transcript are redacted before the model sees them', async 
   ])
   await turn($)
 
-  expect(calls[0]!.body.prompt).not.toContain('••••')
-  expect(calls[0]!.body.prompt).not.toContain('abc.def.ghi123')
-  expect(calls[0]!.body.prompt).toContain('OPENAI_API_KEY=')
+  expect(calls[0]!.body.messages?.[0]?.content).not.toContain('••••')
+  expect(calls[0]!.body.messages?.[0]?.content).not.toContain('abc.def.ghi123')
+  expect(calls[0]!.body.messages?.[0]?.content).toContain('OPENAI_API_KEY=')
 })
 
 // Regressão: a cópia da lista de segredos perdeu a regra de flags (--token x ia para o modelo).
@@ -118,8 +124,8 @@ test('secret flags in the transcript are redacted before the model sees them', a
   ])
   await turn($)
 
-  expect(calls[0]!.body.prompt).not.toContain('sekret123abc')
-  expect(calls[0]!.body.prompt).not.toContain('hunter2xyz')
+  expect(calls[0]!.body.messages?.[0]?.content).not.toContain('sekret123abc')
+  expect(calls[0]!.body.messages?.[0]?.content).not.toContain('hunter2xyz')
 })
 
 test('an HTTP error or an empty answer leaves a note, not suggestions', async ($, on) => {
@@ -129,7 +135,18 @@ test('an HTTP error or an empty answer leaves a note, not suggestions', async ($
 
   const ui = await band($)
   expect((await ui.findAll({ type: 'Button' })).length).toBe(0)
-  expect((await ui.findAll({ type: 'Text', text: /ollama qwen3-coder:30b: HTTP 401/ })).length).toBe(1)
+  expect((await ui.findAll({ type: 'Text', text: /ollama inkling-2-mini: HTTP 401/ })).length).toBe(1)
+})
+
+// Inkling 2 Mini pensa antes de responder: se gastar max_tokens pensando, content vem null.
+test('a reasoning-only answer (content null) leaves a note, not a crash', async ($, on) => {
+  mock.env(on, { HOME: '/home/u' })
+  world(on, () => OLLAMA(null, 200, 'pensando...'))
+  await turn($)
+
+  const ui = await band($)
+  expect((await ui.findAll({ type: 'Button' })).length).toBe(0)
+  expect((await ui.findAll({ type: 'Text', text: /ollama inkling-2-mini: resposta vazia/ })).length).toBe(1)
 })
 
 test('without the key file it asks nothing and says why', async ($, on) => {
@@ -152,7 +169,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     on('command.list', () => ({ value: [{ name: 'compact', description: '', source: 'builtin' }] }) as never)
     on('session.messages', () => ({ value: [{ role: 'user', text: 'testa o router', toolUses: [] }] }) as never)
     on('http.fetch', (_$, e) => {
-      asked = String(JSON.parse((e as { init?: { body?: string } }).init?.body ?? '{}').prompt ?? '')
+      asked = String(JSON.parse((e as { init?: { body?: string } }).init?.body ?? '{}').messages?.[0]?.content ?? '')
       return { value: OLLAMA('```json\n{"suggestions":[{"label":"testar","text":"roda o smoke test do router"},{"label":"fake","text":"/nope"}]}\n```') } as never
     })
     on('prompt.fill', (_$, e) => {
