@@ -115,7 +115,7 @@ async function refresh($: EngineInterface, o: Ollama, isCurrent: () => boolean):
 
   const commands = (await $.command.list()).map(c => c.name)
   const known = new Set(commands)
-  const prompt = `You suggest the user's NEXT prompt in a Claude Code session. Read the recent conversation and propose exactly 3 short next steps the user would plausibly want, in the user's language.
+  const prompt = `You suggest the user's NEXT prompt in a Claude Code session. Read the recent conversation and propose exactly 3 short next steps the user would plausibly want. Write every label and text in Brazilian Portuguese (pt-BR), never Spanish.
 Each suggestion is either a natural-language prompt, or starts with one of these available commands: ${commands.slice(0, MAX_COMMANDS).map(c => `/${c}`).join(' ')}.
 Never use a slash command that is not in that list. Be specific to this conversation, not generic.
 Return ONLY JSON: {"suggestions":[{"label":"<=40 chars","text":"<full prompt to put in the input box>"}]} with EXACTLY 3 items.

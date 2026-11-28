@@ -101,6 +101,8 @@ test('asks the local Ollama (ZimaOS, via the loopback proxy) with the Bearer fro
   expect(calls[0]!.auth).toBe(`Bearer ${KEY}`)
   expect(calls[0]!.body).toMatchObject({ model: 'inkling-2-mini', stream: false, response_format: { type: 'json_object' } })
   expect(calls[0]!.body.messages?.[0]?.content).toContain('USER: oi')
+  // Regression: "the user's language" let the model answer in Spanish on the PC (2026-11-28).
+  expect(calls[0]!.body.messages?.[0]?.content).toContain('Brazilian Portuguese (pt-BR)')
   expect((await (await band($)).findAll({ type: 'Button' })).length).toBe(1)
 })
 
