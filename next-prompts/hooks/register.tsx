@@ -64,30 +64,49 @@ const SECRETS: [RegExp, string][] = [
 ]
 export const redact = (s: string) => SECRETS.reduce((t, [re, to]) => t.replace(re, to), s)
 
-/** Where agy lives: AGY_BIN, else the Windows install, else ~/.local/bin/agy (Linux; a wrapper there may run it on another host). */
-async function agyPath($: EngineInterface): Promise<string> {
-  const explicit = await $.env.get('AGY_BIN').catch(() => undefined)
-  if (explicit) return explicit
-  // LOCALAPPDATA first: Git Bash sets HOME on Windows too, and ~/.local/bin/agy does not exist there.
-  const local = await $.env.get('LOCALAPPDATA').catch(() => undefined)
-  if (local) return `${local.replace(/[\\/]+$/, '')}/agy/bin/agy.exe`
+/** Defaults: the ZimaOS llama-server (P40, behind caddy's Bearer on :11434, OpenAI API) through the Vaio's loopback proxy
+ *  127.0.0.1:11435 -> 100.70.211.18:11434 (ollama-proxy.socket, also forwarded into the ai-jail); the key lives in a 0600 file,
+ *  never in config. The "ollama" names stay so existing userConfig keys keep working. */
+const OLLAMA_URL = 'http://127.0.0.1:11435'
+const OLLAMA_MODEL = 'inkling-2-mini'
+const OLLAMA_KEY_FILE = '~/.config/next-prompts/ollama-key'
+/** $.http.fetch has no timeout of its own; on a cold P40 a ~4k-char prompt prefills in a few seconds. */
+const OLLAMA_MS = 60_000
+
+export type Ollama = { url: string; model: string; keyFile: string }
+
+async function expandHome($: EngineInterface, path: string): Promise<string> {
+  if (!path.startsWith('~/')) return path
   const home = await $.env.get('HOME').catch(() => undefined)
-  if (home) return `${home.replace(/[\\/]+$/, '')}/.local/bin/agy`
-  throw new Error('agy not found: set AGY_BIN')
+  if (!home) throw new Error('HOME ausente para ' + path)
+  return `${home.replace(/\/+$/, '')}/${path.slice(2)}`
 }
 
-/** Gemini through the Antigravity CLI: prompt on stdin only (with -p it answers empty, exit 0); plan mode cannot write. */
-async function agyChat($: EngineInterface, model: string, prompt: string): Promise<string> {
-  const { exitCode, stdout, stderr } = await $.process.run(
-    [await agyPath($), '--mode', 'plan', '--model', model, '--print-timeout', '60s'],
-    { stdin: prompt, timeoutMs: 90_000 },
-  )
-  if (exitCode !== 0 || !stdout.trim()) throw new Error(stderr.trim().split('\n').pop() || `exit ${exitCode}, empty`)
-  return stdout
+/** Local model only: the transcript stays on our machines (Vaio -> Tailscale -> ZimaOS), never a third party. */
+async function ollamaChat($: EngineInterface, o: Ollama, prompt: string): Promise<string> {
+  const key = (await $.fs.read(await expandHome($, o.keyFile)).catch(() => {
+    throw new Error(`sem chave em ${o.keyFile}`)
+  })).trim()
+  if (!key) throw new Error(`chave vazia em ${o.keyFile}`)
+  const req = $.http.fetch(`${o.url.replace(/\/+$/, '')}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    // shortcut: max_tokens also pays for Inkling's reasoning; 1024 is unmeasured, tune it from the first real answers.
+    body: JSON.stringify({
+      model: o.model, messages: [{ role: 'user', content: prompt }], stream: false,
+      response_format: { type: 'json_object' }, temperature: 0.4, max_tokens: 1024,
+    }),
+  })
+  const res = await Promise.race([req, $.clock.sleep(OLLAMA_MS).then(() => null)])
+  if (!res) throw new Error(`sem resposta em ${OLLAMA_MS / 1000}s`)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const answer = (JSON.parse(res.text) as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message?.content
+  if (typeof answer !== 'string' || !answer.trim()) throw new Error('resposta vazia')
+  return answer
 }
 
 /** Rule-based items first, then the model's; `isCurrent` drops an answer a newer turn superseded. */
-async function refresh($: EngineInterface, model: string, isCurrent: () => boolean): Promise<void> {
+async function refresh($: EngineInterface, o: Ollama, isCurrent: () => boolean): Promise<void> {
   const rules: Suggestion[] = []
   const { context } = await $.session.usage()
   if ((context.tokens ?? 0) >= CONTEXT_WARN_TOKENS) {
@@ -107,10 +126,10 @@ ${redact(transcript(await $.session.messages()))}`
   let items: Suggestion[] = []
   let note: string | null = null
   try {
-    items = parseSuggestions(await agyChat($, model, prompt), known)
-    if (items.length === 0) note = `agy ${model}: sem sugestões válidas`
+    items = parseSuggestions(await ollamaChat($, o, prompt), known)
+    if (items.length === 0) note = `ollama ${o.model}: sem sugestões válidas`
   } catch (err) {
-    note = `agy ${model}: ${(err as Error).message.slice(0, 120)}`
+    note = `ollama ${o.model}: ${(err as Error).message.slice(0, 120)}`
   }
 
   // A newer turn already started its own refresh: this answer is stale.
@@ -129,7 +148,8 @@ async function pick($: EngineInterface, indexes: number[]): Promise<void> {
 }
 
 export const register: Register = (on, options) => {
-  const model = String(options.agyModel ?? 'gemini-3.8-flash-high').trim() || 'gemini-3.8-flash-high'
+  const opt = (k: string, d: string) => String(options[k] ?? d).trim() || d
+  const ollama: Ollama = { url: opt('ollamaUrl', OLLAMA_URL), model: opt('ollamaModel', OLLAMA_MODEL), keyFile: opt('ollamaKeyFile', OLLAMA_KEY_FILE) }
   let generation = 0
 
   on('session.start', async ($, e, next) => {
@@ -160,7 +180,7 @@ export const register: Register = (on, options) => {
     if (e.agentId || e.isAborted || !(await read($, isEnabledRef))) return result
     // Unawaited: the band fills in when the model answers, the turn never waits on it.
     const mine = ++generation
-    void refresh($, model, () => mine === generation).catch(() => undefined)
+    void refresh($, ollama, () => mine === generation).catch(() => undefined)
     return result
   })
 
