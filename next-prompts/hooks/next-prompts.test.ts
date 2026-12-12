@@ -97,7 +97,7 @@ test('asks the local Ollama (ZimaOS, via the loopback proxy) with the Bearer fro
   const calls = world(on, () => OLLAMA(ONE_SUGGESTION))
   await turn($)
 
-  expect(calls.map(c => `${c.method} ${c.url}`)).toEqual(['POST http://127.0.0.1:11435/v1/chat/completions'])
+  expect(calls.map(c => `${c.method} ${c.url}`)).toEqual(['POST http://127.0.0.1:11435/inkling/v1/chat/completions'])
   expect(calls[0]!.auth).toBe(`Bearer ${KEY}`)
   expect(calls[0]!.body).toMatchObject({ model: 'inkling-2-mini', stream: false, response_format: { type: 'json_object' } })
   expect(calls[0]!.body.messages?.[0]?.content).toContain('USER: oi')

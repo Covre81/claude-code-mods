@@ -67,11 +67,12 @@ export const redact = (s: string) => SECRETS.reduce((t, [re, to]) => t.replace(r
 /** Defaults: the ZimaOS llama-server (P40, behind caddy's Bearer on :11434, OpenAI API) through the Vaio's loopback proxy
  *  127.0.0.1:11435 -> 100.70.211.18:11434 (ollama-proxy.socket, also forwarded into the ai-jail); the key lives in a 0600 file,
  *  never in config. The "ollama" names stay so existing userConfig keys keep working. */
-const OLLAMA_URL = 'http://127.0.0.1:11435'
+const OLLAMA_URL = 'http://127.0.0.1:11435/inkling'
 const OLLAMA_MODEL = 'inkling-2-mini'
 const OLLAMA_KEY_FILE = '~/.config/next-prompts/ollama-key'
-/** $.http.fetch has no timeout of its own; on a cold P40 a ~4k-char prompt prefills in a few seconds. */
-const OLLAMA_MS = 60_000
+/** $.http.fetch has no timeout of its own. The default is Inkling on the server CPU (route /inkling, no GPU): a ~4k-char prompt took 65 s
+ *  there (2026-12-12; the Qwen on the GPU answers it in ~7 s), so 60 s never fit. 180 s leaves headroom; the band never blocks the turn. */
+const OLLAMA_MS = 180_000
 
 export type Ollama = { url: string; model: string; keyFile: string }
 

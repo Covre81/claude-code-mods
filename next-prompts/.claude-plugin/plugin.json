@@ -11,7 +11,7 @@
       "type": "string",
       "title": "Ollama URL",
       "description": "Base URL of the model server (POST /v1/chat/completions, OpenAI API). Default: the Vaio loopback proxy to the ZimaOS (ollama-proxy.socket).",
-      "default": "http://127.0.0.1:11435"
+      "default": "http://127.0.0.1:11435/inkling"
     },
     "ollamaModel": {
       "type": "string",
