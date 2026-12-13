@@ -68,7 +68,7 @@ export const redact = (s: string) => SECRETS.reduce((t, [re, to]) => t.replace(r
  *  127.0.0.1:11435 -> 100.70.211.18:11434 (ollama-proxy.socket, also forwarded into the ai-jail); the key lives in a 0600 file,
  *  never in config. The "ollama" names stay so existing userConfig keys keep working. */
 const OLLAMA_URL = 'http://127.0.0.1:11435/inkling'
-const OLLAMA_MODEL = 'inkling-2-mini'
+const OLLAMA_MODEL = 'qwen4-35b-a3b-cpu'
 const OLLAMA_KEY_FILE = '~/.config/next-prompts/ollama-key'
 /** $.http.fetch cancels at 30s when timeoutMs is absent (two Inkling CPU runs died at 29.8s). Qwen4 on CPU with reasoning took 52-86s
  *  and max_tokens bounds it near 140s, so the ceiling is 150s; a second request queued behind it can still be cut. The engine refuses more than 10 min. */
@@ -92,7 +92,7 @@ async function ollamaChat($: EngineInterface, o: Ollama, prompt: string): Promis
   const req = $.http.fetch(`${o.url.replace(/\/+$/, '')}/v1/chat/completions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    // shortcut: max_tokens also pays for Inkling's reasoning; 1024 is unmeasured, tune it from the first real answers.
+    // max_tokens also pays for the model's reasoning; Qwen4 on CPU used 358-634 of these 1024 in the PT-BR test.
     body: JSON.stringify({
       model: o.model, messages: [{ role: 'user', content: prompt }], stream: false,
       response_format: { type: 'json_object' }, temperature: 0.4, max_tokens: 1024,

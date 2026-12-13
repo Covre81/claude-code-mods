@@ -99,7 +99,7 @@ test('asks the local Ollama (ZimaOS, via the loopback proxy) with the Bearer fro
 
   expect(calls.map(c => `${c.method} ${c.url}`)).toEqual(['POST http://127.0.0.1:11435/inkling/v1/chat/completions'])
   expect(calls[0]!.auth).toBe(`Bearer ${KEY}`)
-  expect(calls[0]!.body).toMatchObject({ model: 'inkling-2-mini', stream: false, response_format: { type: 'json_object' } })
+  expect(calls[0]!.body).toMatchObject({ model: 'qwen4-35b-a3b-cpu', stream: false, response_format: { type: 'json_object' } })
   expect(calls[0]!.body.messages?.[0]?.content).toContain('USER: oi')
   // Regression: "the user's language" let the model answer in Spanish on the PC (2026-11-28).
   expect(calls[0]!.body.messages?.[0]?.content).toContain('Brazilian Portuguese (pt-BR)')
@@ -158,10 +158,10 @@ test('an HTTP error or an empty answer leaves a note, not suggestions', async ($
 
   const ui = await band($)
   expect((await ui.findAll({ type: 'Button' })).length).toBe(0)
-  expect((await ui.findAll({ type: 'Text', text: /ollama inkling-2-mini: HTTP 401/ })).length).toBe(1)
+  expect((await ui.findAll({ type: 'Text', text: /ollama qwen4-35b-a3b-cpu: HTTP 401/ })).length).toBe(1)
 })
 
-// Inkling 2 Mini pensa antes de responder: se gastar max_tokens pensando, content vem null.
+// O modelo pensa antes de responder: se gastar max_tokens pensando, content vem null.
 test('a reasoning-only answer (content null) leaves a note, not a crash', async ($, on) => {
   mock.env(on, { HOME: '/home/u' })
   world(on, () => OLLAMA(null, 200, 'pensando...'))
@@ -169,7 +169,7 @@ test('a reasoning-only answer (content null) leaves a note, not a crash', async 
 
   const ui = await band($)
   expect((await ui.findAll({ type: 'Button' })).length).toBe(0)
-  expect((await ui.findAll({ type: 'Text', text: /ollama inkling-2-mini: resposta vazia/ })).length).toBe(1)
+  expect((await ui.findAll({ type: 'Text', text: /ollama qwen4-35b-a3b-cpu: resposta vazia/ })).length).toBe(1)
 })
 
 test('without the key file it asks nothing and says why', async ($, on) => {
