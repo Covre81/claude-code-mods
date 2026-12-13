@@ -70,9 +70,9 @@ export const redact = (s: string) => SECRETS.reduce((t, [re, to]) => t.replace(r
 const OLLAMA_URL = 'http://127.0.0.1:11435/inkling'
 const OLLAMA_MODEL = 'inkling-2-mini'
 const OLLAMA_KEY_FILE = '~/.config/next-prompts/ollama-key'
-/** $.http.fetch has no timeout of its own. The default is Inkling on the server CPU (route /inkling, no GPU): a ~4k-char prompt took 65 s
- *  there (2026-12-12; the Qwen on the GPU answers it in ~7 s), so 60 s never fit. 180 s leaves headroom; the band never blocks the turn. */
-const OLLAMA_MS = 180_000
+/** $.http.fetch cancels at 30s when timeoutMs is absent (two Inkling CPU runs died at 29.8s). Qwen4 on CPU with reasoning took 52-86s
+ *  and max_tokens bounds it near 140s, so the ceiling is 150s; a second request queued behind it can still be cut. The engine refuses more than 10 min. */
+const OLLAMA_MS = 150_000
 
 export type Ollama = { url: string; model: string; keyFile: string }
 
@@ -97,6 +97,7 @@ async function ollamaChat($: EngineInterface, o: Ollama, prompt: string): Promis
       model: o.model, messages: [{ role: 'user', content: prompt }], stream: false,
       response_format: { type: 'json_object' }, temperature: 0.4, max_tokens: 1024,
     }),
+    timeoutMs: OLLAMA_MS,
   })
   const res = await Promise.race([req, $.clock.sleep(OLLAMA_MS).then(() => null)])
   if (!res) throw new Error(`sem resposta em ${OLLAMA_MS / 1000}s`)

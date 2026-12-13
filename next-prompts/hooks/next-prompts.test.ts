@@ -57,7 +57,7 @@ type Call = {
 /** A quiet session whose only model is the local Ollama; records each request. No process may run. */
 function world(on: On, answer: () => unknown, messages = [{ role: 'user', text: 'oi', toolUses: [] }], key: string | null = KEY) {
   const calls: Call[] = []
-  mock.clock(on) // the 60 s timeout sleeps on the mocked clock and never fires here
+  mock.clock(on) // the 150 s timeout sleeps on the mocked clock and never fires here
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1_000, window: 1_000_000, percent: 0 }, rateLimits: [], cost: null } }) as never)
   on('command.list', () => ({ value: [] }) as never)
   on('session.messages', () => ({ value: messages }) as never)
@@ -104,6 +104,27 @@ test('asks the local Ollama (ZimaOS, via the loopback proxy) with the Bearer fro
   // Regression: "the user's language" let the model answer in Spanish on the PC (2026-11-28).
   expect(calls[0]!.body.messages?.[0]?.content).toContain('Brazilian Portuguese (pt-BR)')
   expect((await (await band($)).findAll({ type: 'Button' })).length).toBe(1)
+})
+
+// Regressão (2026-12-13): duas sugestões do Inkling na CPU foram canceladas aos 29,8 s.
+// $.http.fetch, sem timeoutMs, cancela aos 30 s. No Qwen4 na CPU, com raciocínio, o pedido levou 52–86 s;
+// o max_tokens limita o pior caso a ~140 s, então o teto é 150 s.
+test('asks the local model with a fetch timeout long enough for the measured CPU run', async ($, on) => {
+  let timeoutMs: number | undefined
+  mock.env(on, { HOME: '/home/u' })
+  mock.clock(on)
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1_000, window: 1_000_000, percent: 0 }, rateLimits: [], cost: null } }) as never)
+  on('command.list', () => ({ value: [] }) as never)
+  on('session.messages', () => ({ value: [{ role: 'user', text: 'oi', toolUses: [] }] }) as never)
+  on('fs.read', () => ({ value: `${KEY}\n` }) as never)
+  on('http.fetch', (_$, e) => {
+    timeoutMs = (e as { init?: { timeoutMs?: number } }).init?.timeoutMs
+    return { value: OLLAMA(ONE_SUGGESTION) } as never
+  })
+  on('turn.complete', () => ({ text: '' }))
+  await turn($)
+
+  expect(timeoutMs).toBe(150_000)
 })
 
 test('secrets in the transcript are redacted before the model sees them', async ($, on) => {
